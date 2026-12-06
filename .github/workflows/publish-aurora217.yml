@@ -1,0 +1,65 @@
+name: Publish Aurora Premium 2.1.7 — Living Vertical
+on:
+  push:
+    branches: [main]
+    paths: ['incoming/aurora217/ready.txt']
+permissions:
+  contents: write
+concurrency:
+  group: aurora217-final-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct one immutable signed APK and verify source SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME='Aurora-Premium-2.1.7-Official-SIGNED.apk'
+          DIR='incoming/aurora217'
+          test -s "$DIR/sha256.txt"
+          test -s "$DIR/bytes.txt"
+          test -s "$DIR/source-commit.txt"
+          test "$(cat "$DIR/source-commit.txt")" = '8b061308dc529d52e28398a7d75000f6616d1266'
+          test "$(cat "$DIR/sha256.txt")" = 'd6bd9a8c554d61d5f56e94e4f693b471334cbd62fc062ba09ee194a464976e9d'
+          test "$(find "$DIR" -name 'part-*' | wc -l)" -eq 27
+          mkdir -p dist
+          cat "$DIR"/part-* | base64 --decode > "dist/$NAME"
+          expected="$(cat "$DIR/sha256.txt")"
+          echo "$expected  dist/$NAME" | sha256sum --check
+          actualbytes="$(stat -c %s "dist/$NAME")"
+          test "$actualbytes" -eq "$(cat "$DIR/bytes.txt")"
+          test "$actualbytes" -eq 2353113
+          test "$actualbytes" -ge 1800000
+          test "$actualbytes" -le 8000000
+          echo "SIGNED SOURCE SHA256= $expected"
+      - name: Verify package, versionCode 193 and original production signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='dist/Aurora-Premium-2.1.7-Official-SIGNED.apk'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep '^package:' > aurora217-package.txt
+          grep -q "name='bg.razgrad.aurorapremium'" aurora217-package.txt
+          grep -q "versionCode='193'" aurora217-package.txt
+          grep -q "versionName='2.1.7'" aurora217-package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > aurora217-cert.txt
+          grep -qi '10efc5ad6c3b56f549ac78d571876ea1a102594958cd6b9660486f0954202ab7' aurora217-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          echo 'Production-signed, package ID, 193, 2.1.7, and original certificate: VERIFIED'
+      - name: Create exactly one official release, refuse overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG='v2.1.7-official'
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite a previously published official 2.1.7'; exit 1
+          fi
+          gh release create "$TAG" dist/Aurora-Premium-2.1.7-Official-SIGNED.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Aurora Premium 2.1.7 — Living Vertical' \
+            --notes 'Aurora Premium 2.1.7 Living Vertical (193): Living Weather с компактна вертикална подредба: часовник над дата и общ ред с метеоикона, температура и стрелка. Без температурно сияние. Запазени OLED защита и Cinema Mode. Запазени всички досегашни стилове, Smart Forecast, коледна украса и настройки. Оригинален цифров подпис.'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets

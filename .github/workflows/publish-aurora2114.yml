@@ -1,0 +1,65 @@
+name: Publish Aurora Premium 2.1.14 — Opal Crystal
+on:
+  push:
+    branches: [main]
+    paths: ['incoming/aurora2114/ready.txt']
+permissions:
+  contents: write
+concurrency:
+  group: aurora2114-final-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct one immutable signed APK and verify source SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME='Aurora-Premium-2.1.14-Official-SIGNED.apk'
+          DIR='incoming/aurora2114'
+          test -s "$DIR/sha256.txt"
+          test -s "$DIR/bytes.txt"
+          test -s "$DIR/source-commit.txt"
+          test "$(cat "$DIR/source-commit.txt")" = '71cc5f551e50dadd1b32e1dbd42ff57ef1d0f86a'
+          test "$(cat "$DIR/sha256.txt")" = '65323e435e145065be7343301988cc8cbd22562a0099c11ef163be03fd2d93cf'
+          test "$(find "$DIR" -name 'part-*' | wc -l)" -eq 34
+          mkdir -p dist
+          cat "$DIR"/part-* | base64 --decode > "dist/$NAME"
+          expected="$(cat "$DIR/sha256.txt")"
+          echo "$expected  dist/$NAME" | sha256sum --check
+          actualbytes="$(stat -c %s "dist/$NAME")"
+          test "$actualbytes" -eq "$(cat "$DIR/bytes.txt")"
+          test "$actualbytes" -eq 2982589
+          test "$actualbytes" -ge 1800000
+          test "$actualbytes" -le 8000000
+          echo "SIGNED SOURCE SHA256= $expected"
+      - name: Verify package, versionCode 200 and original production signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='dist/Aurora-Premium-2.1.14-Official-SIGNED.apk'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep '^package:' > aurora2114-package.txt
+          grep -q "name='bg.razgrad.aurorapremium'" aurora2114-package.txt
+          grep -q "versionCode='200'" aurora2114-package.txt
+          grep -q "versionName='2.1.14'" aurora2114-package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > aurora2114-cert.txt
+          grep -qi '10efc5ad6c3b56f549ac78d571876ea1a102594958cd6b9660486f0954202ab7' aurora2114-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          echo 'Production-signed, package ID, 200, 2.1.14, and original certificate: VERIFIED'
+      - name: Create exactly one official release, refuse overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG='v2.1.14-official'
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite a previously published official 2.1.14'; exit 1
+          fi
+          gh release create "$TAG" dist/Aurora-Premium-2.1.14-Official-SIGNED.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Aurora Premium 2.1.14 — Opal Crystal' \
+            --notes 'Aurora Premium 2.1.14 Opal Crystal (200). Три нови стила на часовника – Horizon, Atelier и Opal Crystal. Новите стилове включват анимирани метео икони Opal Live. Opal Crystal предлага Pearl Ice, Champagne и Rose Platinum, както и автоматичен празничен цвят. За избор отвори „Стил на часовника“. Текущият ти стил и настройките се запазват.'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets

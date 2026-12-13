@@ -1,0 +1,67 @@
+name: Publish Aurora Premium 2.1.16 — Коледно издание
+on:
+  push:
+    branches: [main]
+    paths: ['incoming/aurora2116/ready.txt']
+permissions:
+  contents: write
+concurrency:
+  group: aurora2116-final-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct one immutable signed APK and verify source SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME='Aurora-Premium-2.1.16-Official-SIGNED.apk'
+          DIR='incoming/aurora2116'
+          test -s "$DIR/sha256.txt"
+          test -s "$DIR/bytes.txt"
+          test -s "$DIR/source-commit.txt"
+          test "$(cat "$DIR/source-commit.txt")" = 'b3859013f611b49856755d475e5963676b69882f'
+          test "$(cat "$DIR/sha256.txt")" = '15c33ee594e2b96d3753a5ad17f4161c64c39db14c0036219a053d32bfd054e7'
+          test "$(find "$DIR" -name 'part-*' | wc -l)" -eq 34
+          mkdir -p dist
+          cat "$DIR"/part-* | base64 --decode > "dist/$NAME"
+          expected="$(cat "$DIR/sha256.txt")"
+          echo "$expected  dist/$NAME" | sha256sum --check
+          actualbytes="$(stat -c %s "dist/$NAME")"
+          test "$actualbytes" -eq "$(cat "$DIR/bytes.txt")"
+          test "$actualbytes" -eq 2990774
+          test "$actualbytes" -ge 1800000
+          test "$actualbytes" -le 8000000
+          echo "SIGNED SOURCE SHA256= $expected"
+      - name: Verify package, versionCode 202 and original production signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='dist/Aurora-Premium-2.1.16-Official-SIGNED.apk'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep '^package:' > aurora2116-package.txt
+          grep -q "name='bg.razgrad.aurorapremium'" aurora2116-package.txt
+          grep -q "versionCode='202'" aurora2116-package.txt
+          grep -q "versionName='2.1.16'" aurora2116-package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > aurora2116-cert.txt
+          grep -qi '10efc5ad6c3b56f549ac78d571876ea1a102594958cd6b9660486f0954202ab7' aurora2116-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          echo 'Production-signed, package ID, 202, 2.1.16, and original certificate: VERIFIED'
+      - name: Create exactly one official release, refuse overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG='v2.1.16-official'
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite a previously published official 2.1.16'; exit 1
+          fi
+          gh release create "$TAG" dist/Aurora-Premium-2.1.16-Official-SIGNED.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Aurora Premium 2.1.16 — Коледно издание' \
+            --notes 'Aurora Premium 2.1.16 — Коледно издание. Коледната стълба вече се спуска от горния десен ъгъл независимо от позицията и размера на часовника. Дядо Коледа е с 12% по-малък. Поздравът „Весела Коледа!“ запазва размера си. За преглед избери „Покажи празнична тема за тест“ → „24–26 декември · Дядо Коледа и подарък“.'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets
+          curl --retry 5 --retry-all-errors --max-time 60 -fsSL 'https://github.com/goshorz/aurora-premium-releases/releases/download/v2.1.16-official/Aurora-Premium-2.1.16-Official-SIGNED.apk' -o published.apk
+          echo '15c33ee594e2b96d3753a5ad17f4161c64c39db14c0036219a053d32bfd054e7  published.apk' | sha256sum --check

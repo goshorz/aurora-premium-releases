@@ -1,0 +1,67 @@
+name: Publish Aurora Premium 2.1.18 — Opal Live
+on:
+  push:
+    branches: [main]
+    paths: ['incoming/aurora2118/ready.txt']
+permissions:
+  contents: write
+concurrency:
+  group: aurora2118-final-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct one immutable signed APK and verify source SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME='Aurora-Premium-2.1.18-Official-SIGNED.apk'
+          DIR='incoming/aurora2118'
+          test -s "$DIR/sha256.txt"
+          test -s "$DIR/bytes.txt"
+          test -s "$DIR/source-commit.txt"
+          test "$(cat "$DIR/source-commit.txt")" = '647de7fa0ebb119943e112d85b8cd166820f86e7'
+          test "$(cat "$DIR/sha256.txt")" = 'e2a6ea6fa021fd3cdc809c3fa2aed9303647158418a89920f7dba02890f3c2cc'
+          test "$(find "$DIR" -name 'part-*' | wc -l)" -eq 34
+          mkdir -p dist
+          cat "$DIR"/part-* | base64 --decode > "dist/$NAME"
+          expected="$(cat "$DIR/sha256.txt")"
+          echo "$expected  dist/$NAME" | sha256sum --check
+          actualbytes="$(stat -c %s "dist/$NAME")"
+          test "$actualbytes" -eq "$(cat "$DIR/bytes.txt")"
+          test "$actualbytes" -eq 2995562
+          test "$actualbytes" -ge 1800000
+          test "$actualbytes" -le 8000000
+          echo "SIGNED SOURCE SHA256= $expected"
+      - name: Verify package, versionCode 204 and original production signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='dist/Aurora-Premium-2.1.18-Official-SIGNED.apk'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep '^package:' > aurora2118-package.txt
+          grep -q "name='bg.razgrad.aurorapremium'" aurora2118-package.txt
+          grep -q "versionCode='204'" aurora2118-package.txt
+          grep -q "versionName='2.1.18'" aurora2118-package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > aurora2118-cert.txt
+          grep -qi '10efc5ad6c3b56f549ac78d571876ea1a102594958cd6b9660486f0954202ab7' aurora2118-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          echo 'Production-signed, package ID, 204, 2.1.18, and original certificate: VERIFIED'
+      - name: Create exactly one official release, refuse overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG='v2.1.18-official'
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite a previously published official 2.1.18'; exit 1
+          fi
+          gh release create "$TAG" dist/Aurora-Premium-2.1.18-Official-SIGNED.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Aurora Premium 2.1.18 — Opal Live' \
+            --notes 'Метео иконите Opal Live вече са включени по подразбиране за всичките 19 стила на часовника, включително Aurora Edge, Orbit, Chronos и Digital. За да върнеш предишните икони за даден стил, отвори „Метео икони Opal Live“ под размера на часовника, махни отметката до стила и избери „Приложи“.'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets
+          curl --retry 5 --retry-all-errors --max-time 60 -fsSL 'https://github.com/goshorz/aurora-premium-releases/releases/download/v2.1.18-official/Aurora-Premium-2.1.18-Official-SIGNED.apk' -o published.apk
+          echo 'e2a6ea6fa021fd3cdc809c3fa2aed9303647158418a89920f7dba02890f3c2cc  published.apk' | sha256sum --check

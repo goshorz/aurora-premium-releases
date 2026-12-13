@@ -1,0 +1,65 @@
+name: Publish Aurora Premium 2.1.12 — Christmas Clock
+on:
+  push:
+    branches: [main]
+    paths: ['incoming/aurora2112/ready.txt']
+permissions:
+  contents: write
+concurrency:
+  group: aurora2112-final-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct one immutable signed APK and verify source SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME='Aurora-Premium-2.1.12-Official-SIGNED.apk'
+          DIR='incoming/aurora2112'
+          test -s "$DIR/sha256.txt"
+          test -s "$DIR/bytes.txt"
+          test -s "$DIR/source-commit.txt"
+          test "$(cat "$DIR/source-commit.txt")" = '8fbaa1a7830fdb09c1b45720986851c6dd2dab0e'
+          test "$(cat "$DIR/sha256.txt")" = 'c8b5932359650b5ef5e6d81682faf3fe8f13209715bf42fbd825c7f35fe97e3d'
+          test "$(find "$DIR" -name 'part-*' | wc -l)" -eq 28
+          mkdir -p dist
+          cat "$DIR"/part-* | base64 --decode > "dist/$NAME"
+          expected="$(cat "$DIR/sha256.txt")"
+          echo "$expected  dist/$NAME" | sha256sum --check
+          actualbytes="$(stat -c %s "dist/$NAME")"
+          test "$actualbytes" -eq "$(cat "$DIR/bytes.txt")"
+          test "$actualbytes" -eq 2505912
+          test "$actualbytes" -ge 1800000
+          test "$actualbytes" -le 8000000
+          echo "SIGNED SOURCE SHA256= $expected"
+      - name: Verify package, versionCode 198 and original production signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='dist/Aurora-Premium-2.1.12-Official-SIGNED.apk'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep '^package:' > aurora2112-package.txt
+          grep -q "name='bg.razgrad.aurorapremium'" aurora2112-package.txt
+          grep -q "versionCode='198'" aurora2112-package.txt
+          grep -q "versionName='2.1.12'" aurora2112-package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > aurora2112-cert.txt
+          grep -qi '10efc5ad6c3b56f549ac78d571876ea1a102594958cd6b9660486f0954202ab7' aurora2112-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          echo 'Production-signed, package ID, 198, 2.1.12, and original certificate: VERIFIED'
+      - name: Create exactly one official release, refuse overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG='v2.1.12-official'
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite a previously published official 2.1.12'; exit 1
+          fi
+          gh release create "$TAG" dist/Aurora-Premium-2.1.12-Official-SIGNED.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Aurora Premium 2.1.12 — Christmas Clock' \
+            --notes 'Aurora Premium 2.1.12 Christmas Clock (198). Зимната украса вече е до часовника. Поздравът се появява за 6 секунди на всеки 5 минути. На 31 декември от 23 ч. отброяването остава видимо. За горната лента изключете „Зимна украса до часовника“.'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets

@@ -1,0 +1,65 @@
+name: Publish Aurora Premium 2.1.13 — Holiday Gallery
+on:
+  push:
+    branches: [main]
+    paths: ['incoming/aurora2113/ready.txt']
+permissions:
+  contents: write
+concurrency:
+  group: aurora2113-final-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct one immutable signed APK and verify source SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME='Aurora-Premium-2.1.13-Official-SIGNED.apk'
+          DIR='incoming/aurora2113'
+          test -s "$DIR/sha256.txt"
+          test -s "$DIR/bytes.txt"
+          test -s "$DIR/source-commit.txt"
+          test "$(cat "$DIR/source-commit.txt")" = 'a4ee1cddf16d8026320ca1ba69a0e2cf59ab1780'
+          test "$(cat "$DIR/sha256.txt")" = '940bd37f85798d228752e479465a5edff2757870417166f1eed31948e2d71f69'
+          test "$(find "$DIR" -name 'part-*' | wc -l)" -eq 30
+          mkdir -p dist
+          cat "$DIR"/part-* | base64 --decode > "dist/$NAME"
+          expected="$(cat "$DIR/sha256.txt")"
+          echo "$expected  dist/$NAME" | sha256sum --check
+          actualbytes="$(stat -c %s "dist/$NAME")"
+          test "$actualbytes" -eq "$(cat "$DIR/bytes.txt")"
+          test "$actualbytes" -eq 2682668
+          test "$actualbytes" -ge 1800000
+          test "$actualbytes" -le 8000000
+          echo "SIGNED SOURCE SHA256= $expected"
+      - name: Verify package, versionCode 199 and original production signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='dist/Aurora-Premium-2.1.13-Official-SIGNED.apk'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep '^package:' > aurora2113-package.txt
+          grep -q "name='bg.razgrad.aurorapremium'" aurora2113-package.txt
+          grep -q "versionCode='199'" aurora2113-package.txt
+          grep -q "versionName='2.1.13'" aurora2113-package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > aurora2113-cert.txt
+          grep -qi '10efc5ad6c3b56f549ac78d571876ea1a102594958cd6b9660486f0954202ab7' aurora2113-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          echo 'Production-signed, package ID, 199, 2.1.13, and original certificate: VERIFIED'
+      - name: Create exactly one official release, refuse overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG='v2.1.13-official'
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite a previously published official 2.1.13'; exit 1
+          fi
+          gh release create "$TAG" dist/Aurora-Premium-2.1.13-Official-SIGNED.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Aurora Premium 2.1.13 — Holiday Gallery' \
+            --notes 'Aurora Premium 2.1.13 Holiday Gallery (199). 19 нови празнични икони. На 31 декември от 23 ч. до полунощ отброяването е горе вдясно. В полунощ фойерверките и поздравът се връщат над часовника. При всички празници надписът се появява за 6 секунди на всеки 5 минути.'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets

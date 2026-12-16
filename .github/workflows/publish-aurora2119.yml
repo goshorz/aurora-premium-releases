@@ -1,0 +1,67 @@
+name: Publish Aurora Premium 2.1.19 — Празнична украса
+on:
+  push:
+    branches: [main]
+    paths: ['incoming/aurora2119/ready.txt']
+permissions:
+  contents: write
+concurrency:
+  group: aurora2119-final-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct one immutable signed APK and verify source SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME='Aurora-Premium-2.1.19-Official-SIGNED.apk'
+          DIR='incoming/aurora2119'
+          test -s "$DIR/sha256.txt"
+          test -s "$DIR/bytes.txt"
+          test -s "$DIR/source-commit.txt"
+          test "$(cat "$DIR/source-commit.txt")" = '244a0093c3282be50f02f43cd627a86a27aa9ff1'
+          test "$(cat "$DIR/sha256.txt")" = '9adfecde5cc1e30792395779d6dcba4e7a571eaf9edeeba446846e4c9c561eb7'
+          test "$(find "$DIR" -name 'part-*' | wc -l)" -eq 34
+          mkdir -p dist
+          cat "$DIR"/part-* | base64 --decode > "dist/$NAME"
+          expected="$(cat "$DIR/sha256.txt")"
+          echo "$expected  dist/$NAME" | sha256sum --check
+          actualbytes="$(stat -c %s "dist/$NAME")"
+          test "$actualbytes" -eq "$(cat "$DIR/bytes.txt")"
+          test "$actualbytes" -eq 2995854
+          test "$actualbytes" -ge 1800000
+          test "$actualbytes" -le 8000000
+          echo "SIGNED SOURCE SHA256= $expected"
+      - name: Verify package, versionCode 205 and original production signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='dist/Aurora-Premium-2.1.19-Official-SIGNED.apk'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep '^package:' > aurora2119-package.txt
+          grep -q "name='bg.razgrad.aurorapremium'" aurora2119-package.txt
+          grep -q "versionCode='205'" aurora2119-package.txt
+          grep -q "versionName='2.1.19'" aurora2119-package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > aurora2119-cert.txt
+          grep -qi '10efc5ad6c3b56f549ac78d571876ea1a102594958cd6b9660486f0954202ab7' aurora2119-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          echo 'Production-signed, package ID, 205, 2.1.19, and original certificate: VERIFIED'
+      - name: Create exactly one official release, refuse overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG='v2.1.19-official'
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite a previously published official 2.1.19'; exit 1
+          fi
+          gh release create "$TAG" dist/Aurora-Premium-2.1.19-Official-SIGNED.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Aurora Premium 2.1.19 — Празнична украса' \
+            --notes 'В Aurora Edge снежното кълбо и останалите празнични украси са по-близо до датата. Гирляндът стои точно над нея през всички дни от седмицата. При стиловете с час най-отгоре украсата остава над цифрите. Коледната стълба и новогодишното отброяване запазват мястото си горе вдясно.'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets
+          curl --retry 5 --retry-all-errors --max-time 60 -fsSL 'https://github.com/goshorz/aurora-premium-releases/releases/download/v2.1.19-official/Aurora-Premium-2.1.19-Official-SIGNED.apk' -o published.apk
+          echo '9adfecde5cc1e30792395779d6dcba4e7a571eaf9edeeba446846e4c9c561eb7  published.apk' | sha256sum --check

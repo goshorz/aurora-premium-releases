@@ -1,0 +1,55 @@
+name: Publish Aurora Premium 2.2.5 — Opal Live+
+on:
+  push:
+    branches: [main]
+    paths: ['incoming/aurora225/signed.apk']
+permissions:
+  contents: write
+concurrency:
+  group: aurora225-final-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct one immutable signed APK and verify source SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME='Aurora-Premium-2.2.5-Official-SIGNED.apk'
+          DIR='incoming/aurora225'
+          mkdir -p dist
+          cp "$DIR/signed.apk" "dist/$NAME"
+          echo 'b3225d89715bf32c2529f5ba9862b314c449952cf4ed5bd8cf0b57f95b614a66  dist/Aurora-Premium-2.2.5-Official-SIGNED.apk' | sha256sum --check
+          test "$(stat -c %s "dist/$NAME")" -eq 3114826
+      - name: Verify package, versionCode 211 and original production signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='dist/Aurora-Premium-2.2.5-Official-SIGNED.apk'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep '^package:' > aurora225-package.txt
+          grep -q "name='bg.razgrad.aurorapremium'" aurora225-package.txt
+          grep -q "versionCode='211'" aurora225-package.txt
+          grep -q "versionName='2.2.5'" aurora225-package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > aurora225-cert.txt
+          grep -qi '10efc5ad6c3b56f549ac78d571876ea1a102594958cd6b9660486f0954202ab7' aurora225-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          echo 'Production-signed, package ID, 211, 2.2.5, and original certificate: VERIFIED'
+      - name: Create exactly one official release, refuse overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG='v2.2.5-official'
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite a previously published official 2.2.5'; exit 1
+          fi
+          gh release create "$TAG" dist/Aurora-Premium-2.2.5-Official-SIGNED.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Aurora Premium 2.2.5 — Opal Live+' \
+            --notes 'Opal Live+ за всички 23 стила. Капките падат последователно, а метеоиконите се движат еднакво през деня и нощта. Автоматичното приглушаване и OLED Smart са изключени по подразбиране. Запазват се изрично избраните настройки.'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets
+          curl --retry 5 --retry-all-errors --max-time 60 -fsSL 'https://github.com/goshorz/aurora-premium-releases/releases/download/v2.2.5-official/Aurora-Premium-2.2.5-Official-SIGNED.apk' -o published.apk
+          echo 'b3225d89715bf32c2529f5ba9862b314c449952cf4ed5bd8cf0b57f95b614a66  published.apk' | sha256sum --check

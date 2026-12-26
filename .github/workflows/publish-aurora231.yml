@@ -1,0 +1,55 @@
+name: Publish Aurora Premium 2.3.1 — Топли светлини
+on:
+  push:
+    branches: [main]
+    paths: ['incoming/aurora231/signed.apk']
+permissions:
+  contents: write
+concurrency:
+  group: aurora231-final-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct one immutable signed APK and verify source SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME='Aurora-Premium-2.3.1-Official-SIGNED.apk'
+          DIR='incoming/aurora231'
+          mkdir -p dist
+          cp "$DIR/signed.apk" "dist/$NAME"
+          echo 'a70f8d7b5b409bf601732c6b15eb38b8eaad23c7de6bf22ad42a68d46d8653c4  dist/Aurora-Premium-2.3.1-Official-SIGNED.apk' | sha256sum --check
+          test "$(stat -c %s "dist/$NAME")" -eq 3134540
+      - name: Verify package, versionCode 216 and original production signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='dist/Aurora-Premium-2.3.1-Official-SIGNED.apk'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep '^package:' > aurora231-package.txt
+          grep -q "name='bg.razgrad.aurorapremium'" aurora231-package.txt
+          grep -q "versionCode='216'" aurora231-package.txt
+          grep -q "versionName='2.3.1'" aurora231-package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > aurora231-cert.txt
+          grep -qi '10efc5ad6c3b56f549ac78d571876ea1a102594958cd6b9660486f0954202ab7' aurora231-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          echo 'Production-signed, package ID, 216, 2.3.1, and original certificate: VERIFIED'
+      - name: Create exactly one official release, refuse overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG='v2.3.1-official'
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite a previously published official 2.3.1'; exit 1
+          fi
+          gh release create "$TAG" dist/Aurora-Premium-2.3.1-Official-SIGNED.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Aurora Premium 2.3.1 — Топли светлини' \
+            --notes 'В Linea Compact, Reed и Arc зимният гирлянд вече следва ширината на часовника. Подаръкът е по-малък, а топлите светлини са подредени в плавна, почти хоризонтална дъга.'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets
+          curl --retry 5 --retry-all-errors --max-time 60 -fsSL 'https://github.com/goshorz/aurora-premium-releases/releases/download/v2.3.1-official/Aurora-Premium-2.3.1-Official-SIGNED.apk' -o published.apk
+          echo 'a70f8d7b5b409bf601732c6b15eb38b8eaad23c7de6bf22ad42a68d46d8653c4  published.apk' | sha256sum --check

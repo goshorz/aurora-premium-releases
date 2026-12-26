@@ -1,0 +1,55 @@
+name: Publish Aurora Premium 2.3.0 — Linea Compact, Reed и Arc
+on:
+  push:
+    branches: [main]
+    paths: ['incoming/aurora230/signed.apk']
+permissions:
+  contents: write
+concurrency:
+  group: aurora230-final-public-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruct one immutable signed APK and verify source SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME='Aurora-Premium-2.3.0-Official-SIGNED.apk'
+          DIR='incoming/aurora230'
+          mkdir -p dist
+          cp "$DIR/signed.apk" "dist/$NAME"
+          echo '7a52ab8a4534aa8b92489cd6a14eb364268b4fd847b329858a18296aba233003  dist/Aurora-Premium-2.3.0-Official-SIGNED.apk' | sha256sum --check
+          test "$(stat -c %s "dist/$NAME")" -eq 3134160
+      - name: Verify package, versionCode 215 and original production signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK='dist/Aurora-Premium-2.3.0-Official-SIGNED.apk'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep '^package:' > aurora230-package.txt
+          grep -q "name='bg.razgrad.aurorapremium'" aurora230-package.txt
+          grep -q "versionCode='215'" aurora230-package.txt
+          grep -q "versionName='2.3.0'" aurora230-package.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > aurora230-cert.txt
+          grep -qi '10efc5ad6c3b56f549ac78d571876ea1a102594958cd6b9660486f0954202ab7' aurora230-cert.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APK"
+          echo 'Production-signed, package ID, 215, 2.3.0, and original certificate: VERIFIED'
+      - name: Create exactly one official release, refuse overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG='v2.3.0-official'
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite a previously published official 2.3.0'; exit 1
+          fi
+          gh release create "$TAG" dist/Aurora-Premium-2.3.0-Official-SIGNED.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Aurora Premium 2.3.0 — Linea Compact, Reed и Arc' \
+            --notes 'Три нови стила в „Часовник → Стил“. Linea Compact подрежда часа и времето един до друг. Reed показва секундите с тънка линия, а Arc — с дъга около метеоиконата. Досегашният ти стил се запазва.'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets
+          curl --retry 5 --retry-all-errors --max-time 60 -fsSL 'https://github.com/goshorz/aurora-premium-releases/releases/download/v2.3.0-official/Aurora-Premium-2.3.0-Official-SIGNED.apk' -o published.apk
+          echo '7a52ab8a4534aa8b92489cd6a14eb364268b4fd847b329858a18296aba233003  published.apk' | sha256sum --check
